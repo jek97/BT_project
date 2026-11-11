@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!--
+  behavior_tree.xml (problem8L). Subtrees only: install the closest
+  plow, then plough the orchard row from 45.5;-36.0 to 0.5;-36.0 (plowing.xml
+  walks to p1, deploys, ploughs to p2, retracts).
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <include path="install_closest_plow.xml"/>
+  <include path="plowing.xml"/>
+  <BehaviorTree ID="MainTree">
+    <Sequence name="MainTree">
+      <SubTree ID="install_closest_plow"/>
+      <SubTree ID="plowing" p1="45.5;-36.0" p2="0.5;-36.0"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

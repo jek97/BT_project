@@ -41,7 +41,7 @@ import progression
 
 OUTPUT_ROOT = progression.OUTPUT_ROOT
 ACTION_TABLES = {
-    "moveto_leg": ("z", "zt"),
+    "moveto_leg": ("z", "zt", "zbatt"),
     "take_sample": ("sample_result", "sample_value"),
 }
 
@@ -68,7 +68,11 @@ def write_world_config(config_path, output_path, tables):
     readers = {
         "z": "z(do(startMoveto(_,_,Code,_),_), V) :- world_draw(z, Code, V).",
         "zt": "zt(do(startMoveto(_,_,Code,_),_), V) :- world_draw(zt, Code, V).",
-        "zbatt": "zbatt(V) :- world_draw(zbatt, mission, V).",
+        # One zbatt draw per MoveTo (keyed by its ActionCode, like z/zt)
+        # plus one for the idle stretch before the first leg (s0).
+        "zbatt": "zbatt(s0, V) :- world_draw(zbatt, s0, V).\n"
+                 "zbatt(do(startMoveto(_,_,Code,_),_), V) :- "
+                 "world_draw(zbatt, Code, V).",
         "sample_result":
             "sample_result(_, Code, V) :- world_draw(sample_result, Code, V).",
         "sample_value":
@@ -152,7 +156,7 @@ def main():
     def choices(table):
         return [term2str(v) for v, _ in tables[table][1]]
 
-    root = [("zbatt", "mission", v) for v in choices("zbatt")]
+    root = [("zbatt", "s0", v) for v in choices("zbatt")]
     grid = [[(t, c, v) for v in choices(t)] for t, c in slots]
     worlds = [(zb,) + rest for zb in root for rest in itertools.product(*grid)]
     print(f"  {problem}: {len(worlds)} world(s), {len(slots)} draw slot(s), "

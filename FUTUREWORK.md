@@ -92,6 +92,8 @@ From `config.yaml`'s noise section and its generated Prolog
   `battery/3` clause everywhere in the history. This is why it's
   comparatively cheap: it contributes a small constant factor
   regardless of hop count, not a per-hop multiplier.
+  **(Since changed:** `zbatt/2` is now drawn per action, keyed on each
+  leg's start like `z`/`zt`, so it is a per-leg multiplier too.)
 
 This is consistent with the empirical results below: activating
 `zbatt` alongside one other axis stays cheap, but activating *three*

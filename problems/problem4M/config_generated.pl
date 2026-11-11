@@ -30,9 +30,9 @@ disc_step_time(20).
 0.666666::zt(do(startMoveto(CP,Triggers,ActionCode,T0),S), 0.0) ;
 0.166667::zt(do(startMoveto(CP,Triggers,ActionCode,T0),S), 1.732).
 
-0.166667::zbatt(-1.732) ;
-0.666666::zbatt(0.0) ;
-0.166667::zbatt(1.732).
+0.166667::zbatt(S, -1.732) ;
+0.666666::zbatt(S, 0.0) ;
+0.166667::zbatt(S, 1.732).
 
 0.7::sample_result(S,ActionCode,true) ;
 0.30000000000000004::sample_result(S,ActionCode,false).

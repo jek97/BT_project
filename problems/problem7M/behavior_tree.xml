@@ -1,0 +1,50 @@
+<?xml version="1.0"?>
+<!--
+  behavior_tree.xml (problem7M). problem2M's tree; on the high-sample
+  branch the walk to 29.5;-18.0 is replaced by: install the closest plow,
+  go to the row start 29.5;-18.0, then the plowing subtree ploughs the
+  whole row to 0.5;-18.0 (deploy, plough, retract) and stops there.
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <include path="install_closest_plow.xml"/>
+  <include path="plowing.xml"/>
+  <BehaviorTree ID="MainTree">
+    <Sequence name="MainTree">
+      <!-- move_to_entrance_5: lat=37.266488501443305 lon=-120.42053433807618 -->
+      <Fallback>
+        <DistanceBelow goal="15.0;-9.0" threshold="1.0"/>
+        <Sequence>
+          <PlanWithWaypoints algorithm="straight" waypoints="0.5;27.0|0.5;-9.0|15.0;-9.0" control_points="{cp1}"/>
+          <MoveTo control_points="{cp1}"/>
+          <DistanceBelow goal="15.0;-9.0" threshold="1.0"/>
+        </Sequence>
+      </Fallback>
+      <TakeSample id="sample_tree_11"/>
+      <Fallback>
+        <Sequence>
+        <SampleValueOver  id="sample_tree_11" threshold="5.0"/>
+        <SubTree ID="install_closest_plow"/>
+        <!-- go to the start of the row -->
+        <Fallback>
+          <DistanceBelow goal="29.5;-18.0" threshold="1.0"/>
+          <Sequence>
+            <PlanWithWaypoints algorithm="straight" waypoints="0.5;27.0|0.5;-9.0|15.0;-9.0|29.5;-9.0|29.5;-18.0" control_points="{cp2}"/>
+            <MoveTo control_points="{cp2}"/>
+            <DistanceBelow goal="29.5;-18.0" threshold="1.0"/>
+          </Sequence>
+        </Fallback>
+        <!-- plough the whole row (deploy, plough to p2, retract) -->
+        <SubTree ID="plowing" p1="29.5;-18.0" p2="0.5;-18.0"/>
+        </Sequence>
+        <Fallback>
+          <DistanceBelow goal="11.3;-15.0" threshold="1.0"/>
+          <Sequence>
+            <PlanWithWaypoints algorithm="straight" waypoints="0.5;-9.0|0.5;27.0|9.0;27.0" control_points="{cp3}"/>
+            <MoveTo control_points="{cp3}"/>
+            <DistanceBelow goal="11.3;-15.0" threshold="1.0"/>
+          </Sequence>
+        </Fallback>
+      </Fallback>
+    </Sequence>
+  </BehaviorTree>
+</root>

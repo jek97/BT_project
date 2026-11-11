@@ -5,7 +5,7 @@ module/translators/config_to_prolog.py
 Turns a problem's config.yaml into config_generated.pl -- plain Prolog
 facts, same predicate names/arities basic_action_theory.pl used to
 define inline (robot_radius/1, sigma/1, battery_start/1, the z/2 and
-zbatt/1 annotated disjunctions, etc.) -- see config.yaml's own header
+zbatt/2 annotated disjunctions, etc.) -- see config.yaml's own header
 for the full rationale.
 
 This mirrors an ALREADY-ESTABLISHED project pattern: bt_to_prolog.py
@@ -36,7 +36,7 @@ battery.enabled (config.yaml) drives TWO things here:
     specifically so it can be conditional on a PER-PROBLEM config
     value instead of being the same for every problem.
 Every OTHER battery-related fact (battery_start/1, idle_drain_rate/1,
-moving_drain_rate/1, sigma_battery/1, disc_step_battery/1, zbatt/1's
+moving_drain_rate/1, sigma_battery/1, disc_step_battery/1, zbatt/2's
 own table) is ALWAYS emitted regardless of battery.enabled -- battery/3
 (the fluent itself) is unconditional theory code, still tracking charge
 level either way; only whether battery can ever be a HALTING cause
@@ -105,10 +105,10 @@ def _gaussian_disjunction(functor, args_prefix, discretized_gaussian):
         0.0606::z(do(startMoveto(CP,Triggers,ActionCode,T0),S), -2.0) ;
         ...
         0.0606::z(do(startMoveto(CP,Triggers,ActionCode,T0),S),  2.0).
-    or, for a zero-argument functor like zbatt/1:
-        0.0606::zbatt(-2.0) ;
+    or, for a situation-keyed functor like zbatt/2 (prefix "S, "):
+        0.0606::zbatt(S, -2.0) ;
         ...
-        0.0606::zbatt( 2.0).
+        0.0606::zbatt(S,  2.0).
     """
     lines = []
     n = len(discretized_gaussian)
@@ -324,8 +324,11 @@ def render_prolog(config):
     zt_block = _gaussian_disjunction(
         "zt", "do(startMoveto(CP,Triggers,ActionCode,T0),S), ",
         position_cfg["tangential"]["discretized_gaussian"])
+    # zbatt/2 is keyed on a situation like z/zt (one draw per battery
+    # leg, plus s0 for the idle stretch before the first one -- see
+    # basic_action_theory.pl's battery_noise_key/2).
     zbatt_block = _gaussian_disjunction(
-        "zbatt", "", battery_cfg["discretized_gaussian"])
+        "zbatt", "S, ", battery_cfg["discretized_gaussian"])
 
     # sample.success_probability defaults to 0.5 if the whole `sample:`
     # section is omitted -- an OPTIONAL feature (not every problem's

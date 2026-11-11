@@ -59,15 +59,19 @@ predicates:
     situation_arg: 3
     args:
       - {position: 1, name: Loc, type: point(X,Y), description: "A waypoint, written point(X,Y) with literal numbers."}
-      - {position: 2, name: Tol, type: float, description: "Distance threshold, metres -- how close counts as \"arrived\"."}
+      - {position: 2, name: Tol, type: float, description: "Radius around Loc, metres: arrived iff the robot stopped strictly within Tol of Loc (distance_below)."}
       - {position: 3, name: S, type: situation, description: "The situation to check at."}
     description: >
-      TRUE iff the robot ACTUALLY ARRIVED (Reason=completed AND the
-      leg's own actual, noisy final position is within Tol of Loc --
-      re-derived directly via dist/5, same comparison as the
-      distance_below/3 condition, NOT merely Reason=completed alone)
-      at Loc, the endpoint of SOME already-completed MoveTo leg,
-      anywhere in S's history. Monotonic: once true for a
+      TRUE iff, at the end of SOME completed MoveTo leg anywhere in
+      S's history, the robot's actual (noisy) position is strictly
+      within Tol of Loc -- checked with the distance_below/3 condition
+      itself. Loc does NOT have to be the leg's own planned target, so
+      it also works after PlanWith (dastar/astar), whose last control
+      point is snapped to a map-cell centre. ANY completed leg ending
+      inside the radius counts, not only the leg whose target was Loc
+      (only leg ENDS are checked, never points crossed mid-leg), so
+      pick Tol so no other leg's end can fall inside it by accident.
+      Monotonic: once true for a
       situation, true for every situation built on top of it (a
       collision or battery depletion earlier in the SAME resolved
       world can instead make it FALSE by never reaching that far --

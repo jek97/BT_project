@@ -27,14 +27,23 @@
 % through DefaultEngine.query (plain SLD, no grounding, no compilation)
 % and a generated config in which z/2, zt/2, sample_result/3, ... read
 % Draws through fixed_draw/3 instead of being annotated disjunctions.
-% zbatt/1 has no situation argument to carry a draw through, so it reads
-% current_zb/1, a fact progression.py adds to one per-value database
-% extension -- it is one draw for the whole mission, split at the root.
+% zbatt/2 is drawn per battery leg like z/2 (keyed on the leg's start
+% situation, see battery_noise_key/2 in the theory), so a leaf that
+% starts a leg reads its own draw from Draws. The idle stretch BEFORE
+% the leaf (from the last halt, or s0) uses the draw of the leg that
+% ended it, which is gone from the do(...) terms: progression.py
+% carries it as the node's zb and adds it as current_zb/1 to one
+% per-value database extension. progress_leaf/9 returns the idle draw
+% for the child.
 % ============================================================
 :- consult('./basic_action_theory.pl').
 
-zbatt(V) :- current_zb(V).
+zbatt(st(_,_,_), V) :- current_zb(V).
+zbatt(do(A,S), V) :- fixed_draw(do(A,S), zbatt, V).
 current_zb(no_zbatt_configured) :- fail.
+
+% The progressed state stands for "whatever leg (or s0) came last".
+battery_noise_key(st(P,M,D), st(P,M,D)).
 
 prog_member(X, [X|_]).
 prog_member(X, [_|T]) :- prog_member(X, T).
@@ -64,10 +73,11 @@ reactive_halt_count(st(phys(_,_,_,_,_,_,_,_,_,_,Count),_,_), Count).
 % The same idle formula as battery(Level,T,do(haltMoveto(T1,_,_),S)),
 % anchored on the stored (AnchorT,AnchorB) instead of on that action.
 % At s0 the anchor is (0,battery_start), which is battery(Level,T,s0).
+% Zb is the idle draw carried by the node (current_zb/1).
 battery(Level, T, st(phys(_,_,_,AnchorT,AnchorB,_,_,_,_,_,_),_,_)) :-
     idle_drain_rate(IdleRate),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    current_zb(Zb),
     Elapsed is max(0.0, T - AnchorT),
     Deviation is Zb * SigmaB * sqrt(Elapsed),
     NominalDrain is IdleRate*Elapsed,
@@ -85,10 +95,15 @@ checked_with(Code, C, Status, st(_,mem(_,_,Checks,_,_,_),_)) :-
     prog_member(chk(Code,C,Status), Checks).
 planned_with(Algorithm, Reason, st(_,mem(_,_,_,Planned,_,_),_)) :-
     prog_member(pln(Algorithm,Reason), Planned).
+% Same as the theory's visited/3: distance_below(GX,GY,Tol) at the halt
+% of some completed leg, i.e. a stored arrival position strictly within
+% Tol of Loc. No match against the leg's planned target.
+% Hence ANY completed leg ending inside the radius makes it true, not
+% only the leg whose target was Loc (see the theory's visited/3 note).
 visited(point(GX,GY), Tol, st(_,mem(_,_,_,_,Arrivals,_),_)) :-
-    prog_member(arrival(GX,GY,X,Y), Arrivals),
+    prog_member(arrival(X,Y), Arrivals),
     dist(X,Y,GX,GY,D),
-    D =< Tol.
+    D < Tol.
 sample_success_at(point(GX,GY), Tol, st(_,mem(Reasons,_,_,_,_,_),_)) :-
     prog_member(sample_success(X,Y,_V,_SampleId,_ActionCode), Reasons),
     dist(X,Y,GX,GY,D),
@@ -105,16 +120,22 @@ initial_state(phys(X,Y,0,0,B,free,free,false,Tools,[],0),
             Tools).
 
 % -- ONE LEAF ---------------------------------------------------------
-% progress_leaf(+Leaf,+Phys0,+Mem0,+Choices,-Draws,-Outcome,-Phys,-Mem):
+% progress_leaf(+Leaf,+Phys0,+Mem0,+Choices,-Draws,-Outcome,-Phys,-Mem,
+%               -IdleZb):
 % one solution per joint draw from Choices = [choice(Name,Values),...]
 % for which Leaf has a successor. A draw with no solution is a dead end,
 % which progression.py keeps as an explicit stuck final state. Leaf may
 % hold unbound blackboard variables, and comes back instantiated.
-progress_leaf(Leaf, Phys0, Mem0, Choices, Draws, Outcome, Phys, Mem) :-
+% IdleZb is the zbatt draw the idle drain after this leaf uses: the
+% draw of the last leg this leaf started, or the incoming one if it
+% started none.
+progress_leaf(Leaf, Phys0, Mem0, Choices, Draws, Outcome, Phys, Mem, IdleZb) :-
     pick_draws(Choices, Draws),
     S0 = st(Phys0, Mem0, Draws),
     do_node(Leaf, S0, S1, Outcome),
-    next_state(Phys0, S1, Phys, Mem).
+    next_state(Phys0, S1, Phys, Mem),
+    battery_noise_key(S1, ZbKey),
+    zbatt(ZbKey, IdleZb).
 
 pick_draws([], []).
 pick_draws([choice(Name,Values)|Rest], [d(Name,V)|Draws]) :-
@@ -177,11 +198,9 @@ all_planned(do(A,S), Rest) :-
     all_planned(S, Rest).
 
 % One arrival per completed leg, with its exact position: visited/3's
-% tolerance is only known when it is asked.
+% point and radius are only known when it is asked.
 all_arrivals(st(_,mem(_,_,_,_,Arrivals,_),_), Arrivals).
-all_arrivals(do(haltMoveto(T,completed(Code),true),S), [arrival(GX,GY,X,Y)|Rest]) :-
-    current_walk(S, CP, _Triggers, _T0, _SPrev),
-    leg_target(CP, GX, GY),
+all_arrivals(do(haltMoveto(T,completed(Code),true),S), [arrival(X,Y)|Rest]) :-
     at(X, Y, T, do(haltMoveto(T,completed(Code),true),S)),
     all_arrivals(S, Rest).
 all_arrivals(do(A,S), Rest) :-

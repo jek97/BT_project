@@ -21,10 +21,14 @@ WHERE EACH PART LIVES:
     fallback_step, invert, reactive_after) and must stay in sync with
     them.
 
-zbatt/1 is a single mission-wide draw, so it is split once at the root
-and every configuration stays tied to its value. Every other table is
-drawn afresh per leaf, as in the theory, where it is keyed on the
-situation.
+Every table is drawn afresh per leaf, as in the theory, where it is
+keyed on the situation. zbatt/2 is drawn by every leaf that starts a
+battery leg (MoveTo and the four tool legs); the idle drain after the
+leg keeps using that leg's draw, so each configuration also carries the
+current idle draw (Node.zb, split once at the root for the s0 draw) and
+expands in the database extension holding current_zb/1 for it. A walk
+reduced by walk_seed/3 starts with zero idle time, so its idle draw is
+irrelevant and is normalised for merging (SEEDED_ZB).
 
 MERGING (--merge):
   none  two configurations merge only if their full history is equal.
@@ -73,12 +77,12 @@ PROGRESSION_THEORY = os.path.join(pipeline.THEORY_DIR, "progression.pl")
 # too and ignored there: those branches lead to one child, so the edge
 # just sums the weights.
 LEAF_NOISE = {
-    "moveto_leg": ("z", "zt"),
+    "moveto_leg": ("z", "zt", "zbatt"),
     "take_sample": ("sample_result", "sample_value"),
-    "install_tool_leg": ("install_tool_result",),
-    "uninstall_tool_leg": ("uninstall_tool_result",),
-    "deploy_tool_leg": ("deploy_tool_result",),
-    "retract_tool_leg": ("retract_tool_result",),
+    "install_tool_leg": ("install_tool_result", "zbatt"),
+    "uninstall_tool_leg": ("uninstall_tool_result", "zbatt"),
+    "deploy_tool_leg": ("deploy_tool_result", "zbatt"),
+    "retract_tool_leg": ("retract_tool_result", "zbatt"),
 }
 
 # Triggers that never read the position or history before the leg's
@@ -148,7 +152,7 @@ def write_noise_free_config(config_path, output_path, tables):
         f.write("\n")
         for name, (arity, _entries) in sorted(tables.items()):
             if name == "zbatt":
-                continue    # read through current_zb/1, see progression.pl
+                continue    # defined in progression.pl (draw or current_zb/1)
             keys = [f"K{i}" for i in range(arity - 1)]
             head = ",".join(keys + ["V"])
             f.write(f"{name}({head}) :- fixed_draw(K0, {name}, V).\n")
@@ -341,6 +345,10 @@ class Progression:
         """The node for this configuration, and whether it is new."""
         self._zb = zb
         seeded = self._seed_leaf(phys, mem, work)
+        if seeded is not phys:
+            # The seeded walk starts at its anchor (zero idle time), so the
+            # idle draw no longer matters: one key for every value.
+            zb = self.seeded_zb
         key = self._config_key(zb, seeded, mem, work, stack)
         node = self.nodes.get(key)
         if node is not None:
@@ -378,7 +386,7 @@ class Progression:
                  list2term([value for value, _ in self.tables[name][1]]))
             for name in names])
         answers = self._query("progress_leaf", leaf, node.phys, node.mem, choices,
-                              None, None, None, None, db=self.dbs[node.zb])
+                              None, None, None, None, None, db=self.dbs[node.zb])
 
         action = self._action_label(leaf)
         weights = {name: {term2str(v): w for v, w in self.tables[name][1]}
@@ -386,7 +394,7 @@ class Progression:
         seen, children = {}, []
         reasons_before = len(list_of(node.mem.args[0]))
         for answer in answers:
-            leaf_out, _, _, _, draws_term, outcome, phys, mem = answer
+            leaf_out, _, _, _, draws_term, outcome, phys, mem, idle_zb = answer
             draws = [(term2str(d.args[0]), term2str(d.args[1]))
                      for d in list_of(draws_term)]
             draw_key = tuple(draws)
@@ -402,7 +410,7 @@ class Progression:
             self._collect_bindings(leaf, leaf_out, bindings)
             stack = self._substitute_stack(node.stack, bindings)
             work, stack = self.advance(("ret", outcome), stack, int(phys.args[10]))
-            child, is_new = self._intern(node.zb, phys, mem, work, stack)
+            child, is_new = self._intern(term2str(idle_zb), phys, mem, work, stack)
             if is_new:
                 children.append(child)
 
@@ -452,11 +460,15 @@ class Progression:
         plan = self._fresh(self._one("plan", None)[0])
         self.by_id[0] = None
         frontier = []
-        for value, weight in self.tables["zbatt"][1]:
-            zb = term2str(value)
+        for value, _ in self.tables["zbatt"][1]:
             db = self.base_db.extend()
             db.add_fact(Term("current_zb", value))
-            self.dbs[zb] = db
+            self.dbs[term2str(value)] = db
+        # Any value works for a seeded walk; take the first.
+        self.seeded_zb = term2str(self.tables["zbatt"][1][0][0])
+        for value, weight in self.tables["zbatt"][1]:
+            zb = term2str(value)
+            db = self.dbs[zb]
             phys, mem = self._one("initial_state", None, None, db=db)
             work, stack = self.advance(("run", plan), (), 0)
             node, _ = self._intern(zb, phys, mem, work, stack)
@@ -515,7 +527,12 @@ class Progression:
             elif query.functor not in ("verify_goal_formula", "plan_outcome",
                                        "outcome_signature"):
                 raise Unsupported(f"no final-state reading for {query}")
-        generic_list = list2term(generic)
+        # One final_answers call PER QUERY, not one findall over the whole
+        # list: on large problems (problem7L: 519 final states x 155
+        # queries) the single findall became extremely slow inside ProbLog's
+        # findall and then overflowed the C stack in its recursive
+        # unification (segmentation fault). Per query, each call is ~5 ms.
+        generic_lists = [list2term([query]) for query in generic]
 
         for node in self.by_id.values():
             if node is None or node.work[0] != "final":
@@ -534,9 +551,12 @@ class Progression:
             goal_flags[node.id] = goal
             if goal:
                 probabilities["verify_goal_formula"] += p
-            answers = self._one("final_answers", generic_list, node.phys, node.mem,
-                                None, db=db)[3]
-            for row in {term2str(a) for a in list_of(answers)}:
+            rows = set()
+            for single in generic_lists:
+                answers = self._one("final_answers", single, node.phys, node.mem,
+                                    None, db=db)[3]
+                rows.update(term2str(a) for a in list_of(answers))
+            for row in rows:
                 probabilities[row] += p
             if self.merge == "none":
                 signature = self._one("final_signature", node.phys, node.mem,

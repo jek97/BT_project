@@ -132,17 +132,21 @@ python3 visualize_progression.py --problem problem0S
 deterministic once its draws are fixed, so the belief state is a finite
 set of configurations:
 
-    configuration = zbatt draw + Phys + Mem + current leaf + rest of the BT
+    configuration = idle zbatt draw + Phys + Mem + current leaf + rest of the BT
 
 `Phys` holds the current value of every fluent (position, time, battery
 anchor, hitch, tools, ...) and `Mem` what history-reading predicates
-need (halt reasons, condition checks, arrivals, ...). `zbatt` is one
-draw for the whole mission, so it is split once at the root. From each
+need (halt reasons, condition checks, arrivals, ...). `zbatt` (battery
+noise) is drawn per action, like `z`/`zt`: every MoveTo and tool leg
+draws its own value, and the idle drain after a leg keeps using that
+leg's draw. The configuration carries that idle draw; the one for the
+idle time before the first leg is split at the root. From each
 configuration:
 
-1. Pick the noise tables the leaf uses: `z`, `zt` for a MoveTo,
-   `sample_result`, `sample_value` for a TakeSample, a `*_result` table
-   for a tool leg, none for conditions and planners.
+1. Pick the noise tables the leaf uses: `z`, `zt`, `zbatt` for a
+   MoveTo, `sample_result`, `sample_value` for a TakeSample, a
+   `*_result` table and `zbatt` for a tool leg, none for conditions and
+   planners.
 2. For each joint draw, run the leaf once. `progress_leaf/8` in
    `module/theory/progression.pl` wraps the state as the situation
    `st(Phys,Mem,Draws)` and calls the ordinary `do_node/4`. This is a

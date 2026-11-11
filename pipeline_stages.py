@@ -24,7 +24,7 @@ separate things --
              calls, because regression IS how grounding resolves each
              fluent along the way. Produces a ground LogicFormula:
              one Boolean variable per resolved random choice (z/2,
-             zt/2, zbatt/1, ...), one node per combination of proofs
+             zt/2, zbatt/2, ...), one node per combination of proofs
              found.
   3. COMPILE that Boolean formula into a tractable circuit (SDD by
              default) for EXACT weighted model counting.

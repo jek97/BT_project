@@ -84,7 +84,7 @@
 %        sigma_tangential/1, sigma_battery/1, battery_start/1,
 %        idle_drain_rate/1, moving_drain_rate/1,
 %        tolerance/1, num_samples/1, bracket_samples/1, crossing_eps/1,
-%        z/2, zt/2, zbatt/1, disc_step_position/1, disc_step_battery/1,
+%        z/2, zt/2, zbatt/2, disc_step_position/1, disc_step_battery/1,
 %        disc_step_time/1 (see the MERGE-GRID QUANTIZATION note above
 %        dist/5's own section)
 %                              from config_generated.pl, itself
@@ -750,7 +750,7 @@ min_candidate([D1-Id1-X1-Y1,D2-Id2-X2-Y2|Rest], Best) :-
 %       continued idle drain are genuinely different physical
 %       behaviours, so they need different regression clauses here,
 %       even though both are "clock fluents" in the same formal sense.
-%     - stochastic: ONE extra discretized-Gaussian draw per walk
+%     - stochastic: ONE extra discretized-Gaussian draw per leg
 %       instance (zbatt/2, mirroring z/2's role for position), added
 %       to the moving drain rate. Because the resulting rate is still
 %       CONSTANT over a given walk (the noise is a single per-walk
@@ -763,27 +763,45 @@ min_candidate([D1-Id1-X1-Y1,D2-Id2-X2-Y2|Rest], Best) :-
 % ---------------------------------------------------------------
 % battery_start/1, idle_drain_rate/1, moving_drain_rate/1, and
 % sigma_battery/1 (the SAME value used in every phase -- moving, idle,
-% and s0 -- see zbatt/1 below) are now config facts -- see
+% and s0 -- see zbatt/2 below) are now config facts -- see
 % the problem's own config.yaml's battery.* (battery.sigma for
 % sigma_battery/1 specifically -- everything battery-related, noise
 % included, lives in that one section now).
 
-% zbatt/1: ONE noise draw for the WHOLE MISSION -- deliberately
-% decoupled from any specific startMoveto occurrence. This is an
-% annotated disjunction with NO ARGUMENTS at all, which ProbLog
-% grounds EXACTLY ONCE for the entire program: every reference to
-% zbatt(Zb), anywhere in the theory, in every world, refers to the
-% SAME single resolved value. This treats "how much this particular
-% battery underperforms" as a persistent property of the battery
-% itself -- present from the very start, not a fresh, independent
-% draw manufactured at each walk. Its annotated-disjunction table is
-% now ALSO a config fact -- the SAME noise.discretized_gaussian entries
-% as z/2 (see config.yaml), instantiated a second time with zbatt/1's
-% own zero-argument functor by module/translators/config_to_prolog.py, so the
-% two tables can never drift apart.
+% zbatt/2: zbatt(Key, Zb) -- the battery noise is drawn PER ACTION,
+% exactly like z/2 and zt/2 are per walk: an annotated disjunction
+% keyed on a situation (config_to_prolog.py writes it with a free
+% situation argument, same table as z/2), so every distinct Key is its
+% own independent draw. The keys used (battery_noise_key/2 below):
+%   - do(StartAction, S) for every battery-draining leg start
+%     (startMoveto, start_install_tool, start_uninstall_tool,
+%     start_deploy_tool, start_retract_tool): that leg's own draw, used
+%     for its active phase AND its own halt/interrupt Poss;
+%   - the SAME key for the idle stretch after that leg halts: idle
+%     drain continues with the draw of the leg that just ended, until
+%     the next leg starts and brings its own draw;
+%   - s0 for the idle stretch before any leg has started.
+% (Before this, zbatt/1 was ONE draw for the whole mission, a
+% persistent property of the battery; now every action can
+% under/over-perform independently.)
+%
+% battery_noise_key(+S, -Key): the most recent battery-leg start in S's
+% history (as the do(StartAction,SPrev) situation itself), or s0 if
+% there is none.
+battery_leg_start(startMoveto(_,_,_,_)).
+battery_leg_start(start_install_tool(_,_,_,_)).
+battery_leg_start(start_uninstall_tool(_,_,_,_)).
+battery_leg_start(start_deploy_tool(_,_,_,_)).
+battery_leg_start(start_retract_tool(_,_,_,_)).
 
-% s0's idle phase now ALSO carries genuine stochasticity, using the
-% SAME global Zb -- consistent with every other phase, no more
+battery_noise_key(s0, s0).
+battery_noise_key(do(A,S), do(A,S)) :- battery_leg_start(A).
+battery_noise_key(do(A,S), Key) :-
+    \+ battery_leg_start(A),
+    battery_noise_key(S, Key).
+
+% s0's idle phase now ALSO carries genuine stochasticity, using its
+% own zbatt(s0,_) draw -- consistent with every other phase, no more
 % special-cased determinism here. Uses sqrt(Elapsed) scaling (true
 % Wiener-consistent growth, Var(Deviation)=sigma^2*Elapsed) rather
 % than the Duration-normalized form used below: at s0 there is no
@@ -822,7 +840,7 @@ battery(Level, T, s0) :-
     battery_start(B0),
     idle_drain_rate(IdleRate),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    zbatt(s0, Zb),
     Elapsed is max(0.0, T),
     Deviation is Zb * SigmaB * sqrt(Elapsed),
     NominalDrain is IdleRate*Elapsed,
@@ -896,7 +914,7 @@ battery(Level, T, do(startMoveto(CP,_Triggers,_ActionCode,T0), S)) :-
     Elapsed is max(0.0, min(Elapsed0, Duration)),
     effective_tool_moving_drain_rate(Tool, S, MovingRate),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    zbatt(do(startMoveto(CP,_Triggers,_ActionCode,T0), S), Zb),
     moving_phase_deviation(Zb, SigmaB, Elapsed, Duration, Deviation),
     NominalDrain is MovingRate*Elapsed,
     noisy_drain(NominalDrain, Deviation, TotalDrain),
@@ -916,7 +934,7 @@ battery(Level, T, do(haltMoveto(T1,Reason,Status), S)) :-
     battery(B1, T1, S),
     idle_drain_rate(IdleRate),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     Elapsed is T - T1,
     Deviation is Zb * SigmaB * sqrt(Elapsed),
     NominalDrain is IdleRate*Elapsed,
@@ -931,7 +949,7 @@ battery(Level, T, do(interrupt(T1), S)) :-
     battery(B1, T1, S),
     idle_drain_rate(IdleRate),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     Elapsed is T - T1,
     Deviation is Zb * SigmaB * sqrt(Elapsed),
     NominalDrain is IdleRate*Elapsed,
@@ -974,7 +992,7 @@ battery(Level, T, do(start_install_tool(Id,_Triggers,_ActionCode,T0), S)) :-
     Elapsed0 is T - T0,
     Elapsed is max(0.0, min(Elapsed0, Duration)),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    zbatt(do(start_install_tool(Id,_Triggers,_ActionCode,T0), S), Zb),
     moving_phase_deviation(Zb, SigmaB, Elapsed, Duration, Deviation),
     NominalDrain is Rate*Elapsed,
     noisy_drain(NominalDrain, Deviation, TotalDrain),
@@ -988,7 +1006,7 @@ battery(Level, T, do(halt_install_tool(T1,Reason,Status), S)) :-
     battery(B1, T1, S),
     idle_drain_rate(IdleRate),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     Elapsed is T - T1,
     Deviation is Zb * SigmaB * sqrt(Elapsed),
     NominalDrain is IdleRate*Elapsed,
@@ -1003,7 +1021,7 @@ battery(Level, T, do(start_uninstall_tool(Id,_Triggers,_ActionCode,T0), S)) :-
     Elapsed0 is T - T0,
     Elapsed is max(0.0, min(Elapsed0, Duration)),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    zbatt(do(start_uninstall_tool(Id,_Triggers,_ActionCode,T0), S), Zb),
     moving_phase_deviation(Zb, SigmaB, Elapsed, Duration, Deviation),
     NominalDrain is Rate*Elapsed,
     noisy_drain(NominalDrain, Deviation, TotalDrain),
@@ -1017,7 +1035,7 @@ battery(Level, T, do(halt_uninstall_tool(T1,Reason,Status), S)) :-
     battery(B1, T1, S),
     idle_drain_rate(IdleRate),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     Elapsed is T - T1,
     Deviation is Zb * SigmaB * sqrt(Elapsed),
     NominalDrain is IdleRate*Elapsed,
@@ -1042,7 +1060,7 @@ battery(Level, T, do(start_deploy_tool(Id,_Triggers,_ActionCode,T0), S)) :-
     Elapsed0 is T - T0,
     Elapsed is max(0.0, min(Elapsed0, Duration)),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    zbatt(do(start_deploy_tool(Id,_Triggers,_ActionCode,T0), S), Zb),
     moving_phase_deviation(Zb, SigmaB, Elapsed, Duration, Deviation),
     NominalDrain is Rate*Elapsed,
     noisy_drain(NominalDrain, Deviation, TotalDrain),
@@ -1056,7 +1074,7 @@ battery(Level, T, do(halt_deploy_tool(T1,Reason,Status), S)) :-
     battery(B1, T1, S),
     idle_drain_rate(IdleRate),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     Elapsed is T - T1,
     Deviation is Zb * SigmaB * sqrt(Elapsed),
     NominalDrain is IdleRate*Elapsed,
@@ -1071,7 +1089,7 @@ battery(Level, T, do(start_retract_tool(Id,_Triggers,_ActionCode,T0), S)) :-
     Elapsed0 is T - T0,
     Elapsed is max(0.0, min(Elapsed0, Duration)),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    zbatt(do(start_retract_tool(Id,_Triggers,_ActionCode,T0), S), Zb),
     moving_phase_deviation(Zb, SigmaB, Elapsed, Duration, Deviation),
     NominalDrain is Rate*Elapsed,
     noisy_drain(NominalDrain, Deviation, TotalDrain),
@@ -1085,7 +1103,7 @@ battery(Level, T, do(halt_retract_tool(T1,Reason,Status), S)) :-
     battery(B1, T1, S),
     idle_drain_rate(IdleRate),
     sigma_battery(SigmaB),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     Elapsed is T - T1,
     Deviation is Zb * SigmaB * sqrt(Elapsed),
     NominalDrain is IdleRate*Elapsed,
@@ -1869,7 +1887,7 @@ poss(haltMoveto(T, Reason, Status), S) :-
     effective_tool_moving_drain_rate(Tool, SPrev, Rate),
     z(do(startMoveto(CP,Triggers,ActionCode,T0),SPrev), Z),
     zt(do(startMoveto(CP,Triggers,ActionCode,T0),SPrev), Zt),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     leg_start_battery(T0, SPrev, B0),
     earliest_halt(CP,Triggers,T0,Duration,Z,Zt,Zb,B0,Rate,0, Reason0,T,Code),
     leg_status(Reason0, CP, T0, Duration, Z, Zt, T, Code, Status),
@@ -1986,7 +2004,7 @@ poss(interrupt(T), S) :-
     effective_tool_moving_drain_rate(Tool, SPrev, Rate),
     z(do(startMoveto(CP,Triggers,_ActionCode,T0),SPrev), Z),
     zt(do(startMoveto(CP,Triggers,_ActionCode,T0),SPrev), Zt),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     leg_start_battery(T0, SPrev, B0),
     earliest_halt(CP,Triggers,T0,Duration,Z,Zt,Zb,B0,Rate,0, _Reason,Tend,_Code),
     T >= T0, T < Tend.
@@ -2098,7 +2116,7 @@ poss(halt_install_tool(T,Reason,Status), S) :-
     tool_instance(Id, Kind),
     install_tool_duration(Kind, Duration),
     install_tool_drain_rate(Rate),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     leg_start_battery(T0, SPrev, B0),
     earliest_halt(_CP,Triggers,T0,Duration,_Z,_Zt,Zb,B0,Rate,1, completed,T,_Code),
     install_tool_result(S, ActionCode, CoinStatus),
@@ -2111,7 +2129,7 @@ poss(halt_install_tool(T,Reason,Status), S) :-
     tool_instance(Id, Kind),
     install_tool_duration(Kind, Duration),
     install_tool_drain_rate(Rate),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     leg_start_battery(T0, SPrev, B0),
     earliest_halt(_CP,Triggers,T0,Duration,_Z,_Zt,Zb,B0,Rate,1, Reason0,T,Code),
     Reason0 \= completed,
@@ -2150,7 +2168,7 @@ poss(halt_uninstall_tool(T,Reason,Status), S) :-
     tool_instance(Id, Kind),
     uninstall_tool_duration(Kind, Duration),
     uninstall_tool_drain_rate(Rate),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     leg_start_battery(T0, SPrev, B0),
     earliest_halt(_CP,Triggers,T0,Duration,_Z,_Zt,Zb,B0,Rate,1, completed,T,_Code),
     uninstall_tool_result(S, ActionCode, CoinStatus),
@@ -2163,7 +2181,7 @@ poss(halt_uninstall_tool(T,Reason,Status), S) :-
     tool_instance(Id, Kind),
     uninstall_tool_duration(Kind, Duration),
     uninstall_tool_drain_rate(Rate),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     leg_start_battery(T0, SPrev, B0),
     earliest_halt(_CP,Triggers,T0,Duration,_Z,_Zt,Zb,B0,Rate,1, Reason0,T,Code),
     Reason0 \= completed,
@@ -2207,7 +2225,7 @@ poss(halt_deploy_tool(T,Reason,Status), S) :-
     tool_instance(Id, Kind),
     deploy_tool_duration(Kind, Duration),
     deploy_tool_drain_rate(Rate),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     leg_start_battery(T0, SPrev, B0),
     earliest_halt(_CP,Triggers,T0,Duration,_Z,_Zt,Zb,B0,Rate,1, completed,T,_Code),
     deploy_tool_result(S, ActionCode, CoinStatus),
@@ -2220,7 +2238,7 @@ poss(halt_deploy_tool(T,Reason,Status), S) :-
     tool_instance(Id, Kind),
     deploy_tool_duration(Kind, Duration),
     deploy_tool_drain_rate(Rate),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     leg_start_battery(T0, SPrev, B0),
     earliest_halt(_CP,Triggers,T0,Duration,_Z,_Zt,Zb,B0,Rate,1, Reason0,T,Code),
     Reason0 \= completed,
@@ -2258,7 +2276,7 @@ poss(halt_retract_tool(T,Reason,Status), S) :-
     tool_instance(Id, Kind),
     retract_tool_duration(Kind, Duration),
     retract_tool_drain_rate(Rate),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     leg_start_battery(T0, SPrev, B0),
     earliest_halt(_CP,Triggers,T0,Duration,_Z,_Zt,Zb,B0,Rate,1, completed,T,_Code),
     retract_tool_result(S, ActionCode, CoinStatus),
@@ -2271,7 +2289,7 @@ poss(halt_retract_tool(T,Reason,Status), S) :-
     tool_instance(Id, Kind),
     retract_tool_duration(Kind, Duration),
     retract_tool_drain_rate(Rate),
-    zbatt(Zb),
+    battery_noise_key(S, ZbKey), zbatt(ZbKey, Zb),
     leg_start_battery(T0, SPrev, B0),
     earliest_halt(_CP,Triggers,T0,Duration,_Z,_Zt,Zb,B0,Rate,1, Reason0,T,Code),
     Reason0 \= completed,
@@ -4118,12 +4136,24 @@ final_reasons(Rs) :- final_situation(S), situation_reasons(S, Rs).
 % visited/3 on just the LAST waypoint already logically entails every
 % earlier one was visited too; only worth checking each individually
 % once a Fallback sits somewhere before the waypoint you care about.
-visited(point(GX,GY), Tol, do(haltMoveto(T,completed(_ActionCode),true), S)) :-
-    current_walk(S, CP, _Triggers, _T0, _SPrev),
-    leg_target(CP, GX, GY),
-    at(X,Y,T, do(haltMoveto(T,completed(_ActionCode),true), S)),
-    dist(X,Y,GX,GY,D),
-    D =< Tol.
+%
+% Loc is NOT matched against the leg's own planned target (its last
+% control point): it used to be, by unification, which silently made
+% visited/3 false after any PlanWith(dastar/astar) leg, whose last
+% control point is snapped to a map-cell centre (e.g. 18.5 -> 18.5495).
+% Now Tol is a plain radius around Loc: TRUE iff, at the halt of some
+% completed leg, the BT condition distance_below(GX,GY,Tol) holds
+% (same predicate a <DistanceBelow> leaf uses, so strict D < Tol).
+%
+% ANY completed leg counts, not only the leg whose own target was Loc:
+% visited(point(GX,GY),Tol,S) is also TRUE if a leg aimed somewhere
+% else (or an intermediate leg passing near Loc) happened to END
+% strictly within Tol of Loc. Only where legs END is checked, never
+% points crossed mid-leg. Choose Tol (and Loc) so that no other leg's
+% end can fall inside the radius by accident -- otherwise visited/3
+% says nothing about the leg you meant.
+visited(point(GX,GY), Tol, do(haltMoveto(T,completed(ActionCode),true), S)) :-
+    holds(distance_below(GX,GY,Tol), do(haltMoveto(T,completed(ActionCode),true), S)).
 visited(Loc, Tol, do(_A, S)) :- visited(Loc, Tol, S).
 
 % ploughed(-Cx, -Cy, +S): relational fluent -- TRUE iff macro-cell

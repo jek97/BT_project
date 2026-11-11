@@ -156,7 +156,7 @@ def build_view(graph, title):
                     ["Time", node["time"]],
                     ["Battery anchor", " at t=".join(reversed(node["battery_anchor"]))],
                     ["Hitch", node["hitch"]],
-                    ["zbatt draw", node["zbatt"]]]
+                    ["idle zbatt draw", node["zbatt"]]]
             if node["kind"] == "final":
                 cls, icon, status = final_class(node)
                 rows.insert(1, ["Result", status])

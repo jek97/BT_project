@@ -1140,19 +1140,23 @@ conditions:
   - id: ObstacleOnPath
     prolog_condition: obstacle_on_path
     description: >
-      True iff the CURRENT position (now/2 + at/4) is within
-      Threshold of an obstacle THIS WALK'S OWN TRAJECTORY actually
-      enters (goes geometrically inside, not just near) somewhere
-      across its full span -- a genuinely stricter, different test
-      from ObstacleInBound above, not another threshold for it: a
-      trajectory can graze within ObstacleInBound's Threshold of an
-      obstacle's boundary (e.g. because that threshold already
-      accounts for the robot's own radius) without ever actually
-      entering the obstacle's interior, in which case ObstacleOnPath
-      does NOT fire for it. Needs the CURRENT walk's own trajectory
-      to check against, so this fails outright before any walk has
-      started (e.g. at s0) -- see holds(obstacle_on_path(...))'s own
-      comment in basic_action_theory.pl.
+      Two readings, depending on where it is evaluated. INSIDE a MoveTo
+      (as a reactive guard derived from a ReactiveSequence/
+      ReactiveFallback left sibling, or as the obstacle_on_path(Threshold)
+      trigger): true iff the current position is within Threshold of an
+      obstacle THIS WALK'S OWN TRAJECTORY actually enters (goes
+      geometrically inside, not just near) -- a stricter test than
+      ObstacleInBound: a trajectory can graze within ObstacleInBound's
+      Threshold of an obstacle without ever entering it, and then
+      ObstacleOnPath does NOT fire. As a CONDITION checked outside a walk
+      (e.g. the re-check where the reactive node resumes at this
+      condition after its guard broke): true iff the last halt was caused
+      by it, i.e. last_halt is guard_break(neg(obstacle_on_path(Threshold)),_)
+      or obstacle_on_path(Threshold,_,_); false before any walk and after
+      a halt for any other reason. Reading the halt, not the geometry,
+      gives the same answer in regression and in progression (which does
+      not keep the walk after it ends) -- see holds(obstacle_on_path(...))
+      in basic_action_theory.pl.
     ports:
       - name: threshold
         direction: input

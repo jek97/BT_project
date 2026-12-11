@@ -91,7 +91,10 @@ SEED_SAFE_TRIGGERS = {"collision", "battery"}
 
 # These read the last walk (current_walk/5) after it has ended, which
 # st(...) does not store. Better to refuse than to fail silently.
-UNSUPPORTED_READS = ("obstacle_on_path", "on_track", "first_hit", "hit_by",
+# (obstacle_on_path is not here: as a condition it reads the last halt
+# Reason, which Mem keeps, and as a guard or trigger it is evaluated
+# inside the MoveTo leaf, where the walk still exists.)
+UNSUPPORTED_READS = ("on_track", "first_hit", "hit_by",
                      "verify_safe", "plan_route_blocked")
 
 _FRESH_VAR = re.compile(r"\bBB\d+\b")

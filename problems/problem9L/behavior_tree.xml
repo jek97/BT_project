@@ -1,0 +1,57 @@
+<?xml version="1.0"?>
+<!--
+  behavior_tree.xml (problem9L, map orchard_map_a): sample survey with a battery guard.
+
+  Under a ReactiveSequence guarded by BatteryOver(90): walk along the corridor
+  centres to sample site A, sample it (up to 2 attempts); if A's value is not
+  below 5, also walk to site B (dastar) and sample it. If the battery guard
+  breaks or the survey fails, the mission fails there. Otherwise go back home
+  (astar).
+
+  Home 11.3;-15.0, A 46.0;0.0, B 32.0;-9.0.
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <Sequence name="MainTree">
+      <ReactiveSequence name="survey">
+        <BatteryOver threshold="90"/>
+        <!-- leg 1: home -> site A, through corridor centres -->
+        <Fallback>
+          <DistanceBelow goal="46.0;0.0" threshold="1.0"/>
+          <Sequence>
+            <PlanWithWaypoints algorithm="straight" waypoints="22.2;-14.5|22.2;-3.0|32.0;-3.0|32.0;0.0|46.0;0.0" control_points="{cp1}"/>
+            <MoveTo control_points="{cp1}"/>
+            <DistanceBelow goal="46.0;0.0" threshold="1.0"/>
+          </Sequence>
+        </Fallback>
+        <RetryUntilSuccessful num_attempts="2">
+          <TakeSample id="sample_a"/>
+        </RetryUntilSuccessful>
+        <Fallback name="second_site_if_needed">
+          <SampleValueBelow id="sample_a" threshold="5.0"/>
+          <Sequence>
+            <!-- leg 2: site A -> site B -->
+            <Fallback>
+              <DistanceBelow goal="32.0;-9.0" threshold="1.0"/>
+              <Sequence>
+                <PlanWith algorithm="dastar" goal="32.0;-9.0" step="2.0" control_points="{cp2}"/>
+                <MoveTo control_points="{cp2}"/>
+                <DistanceBelow goal="32.0;-9.0" threshold="1.0"/>
+              </Sequence>
+            </Fallback>
+            <TakeSample id="sample_b"/>
+          </Sequence>
+        </Fallback>
+      </ReactiveSequence>
+      <!-- leg 3: back home -->
+      <Fallback>
+        <DistanceBelow goal="11.3;-15.0" threshold="1.0"/>
+        <Sequence>
+          <PlanWith algorithm="astar" goal="11.3;-15.0" control_points="{cp3}"/>
+          <MoveTo control_points="{cp3}"/>
+          <DistanceBelow goal="11.3;-15.0" threshold="1.0"/>
+        </Sequence>
+      </Fallback>
+    </Sequence>
+  </BehaviorTree>
+</root>

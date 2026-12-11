@@ -1,0 +1,87 @@
+<?xml version="1.0"?>
+<!--
+  behavior_tree.xml (problem11M, map orchard_map_b): plow two rows, with a Bug0
+  detour and a battery guard over the whole mission.
+
+  The mission runs under a ReactiveSequence guarded by BatteryOver(5); if it
+  fails (low battery or anything else), the robot goes home (astar).
+  1. Install the closest plow (subtree: Hitched, NearestToolOfKind, InstallTool).
+  2. Walk to the Bug0 start 20.0;-18.0.
+  3. Bug0 to the field entry 20.0;-9.0, around obs2 (subtree bug0.xml, see its
+     header): straight while no obstacle is on the path (ObstacleOnPath 1.5)
+     and none within 1.0 m (ObstacleInBound, a safety stop); when an obstacle
+     comes onto the path, follow obs2's border at 1.4 m until the goal is
+     in line of sight, then straight again. Distances are from the real
+     obstacle surface (the 0.82 m safety margin is subtracted inside the theory
+     and the planner), so they must exceed 0.82.
+  4. Plow row 1 30.0;-9.0 -> -0.1;-9.0 (subtree: PloughedBetween, HitchedId,
+     Deployed, DeployTool, RetractTool).
+  5. Plow row 2 -0.1;0.0 -> 30.0;0.0, retrying once if the cell at
+     15.0;0.0 is not ploughed afterwards (PloughedAt).
+  6. Uninstall the plow at home (subtree).
+  7. Sample; if the value is exactly 8, take it to the lab 20.0;9.0;
+     otherwise (or if sampling fails) the mission fails and the robot goes home.
+  8. Go home.
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <include path="install_closest_plow.xml"/>
+  <include path="plowing.xml"/>
+  <include path="uninstall_plow.xml"/>
+  <include path="bug0.xml"/>
+  <BehaviorTree ID="MainTree">
+    <Fallback name="MainTree">
+      <ReactiveSequence name="mission">
+        <BatteryOver threshold="5"/>
+        <SubTree ID="install_closest_plow"/>
+        <Fallback>
+          <DistanceBelow goal="20.0;-18.0" threshold="1.0"/>
+          <Sequence>
+            <PlanWithWaypoints algorithm="straight" waypoints="30.0;-18.0|20.0;-18.0" control_points="{cp1}"/>
+            <MoveTo control_points="{cp1}"/>
+            <DistanceBelow goal="20.0;-18.0" threshold="1.0"/>
+          </Sequence>
+        </Fallback>
+        <SubTree ID="bug0" goal="20.0;-9.0" obstacle_id="obs2" offset="1.4" on_path="1.5" in_bound="1.0"
+                 leave_trigger="line_of_sight_clear(obs2,20.0,-9.0)"/>
+        <SubTree ID="plowing" p1="30.0;-9.0" p2="-0.1;-9.0"/>
+        <RetryUntilSuccessful num_attempts="2">
+          <Sequence>
+            <SubTree ID="plowing" p1="-0.1;0.0" p2="30.0;0.0"/>
+            <PloughedAt goal="15.0;0.0"/>
+          </Sequence>
+        </RetryUntilSuccessful>
+        <SubTree ID="uninstall_plow" p1="9.0;27.0"/>
+        <Sequence name="sample_to_lab">
+          <TakeSample id="soil_rows"/>
+          <SampleValueEqual id="soil_rows" threshold="8"/>
+          <Fallback>
+            <DistanceBelow goal="20.0;9.0" threshold="1.0"/>
+            <Sequence>
+              <PlanWith algorithm="dastar" goal="20.0;9.0" step="2.0" control_points="{cp4}"/>
+              <MoveTo control_points="{cp4}"/>
+              <DistanceBelow goal="20.0;9.0" threshold="1.0"/>
+            </Sequence>
+          </Fallback>
+        </Sequence>
+        <Fallback>
+          <DistanceBelow goal="9.0;27.0" threshold="1.0"/>
+          <Sequence>
+            <PlanWith algorithm="astar" goal="9.0;27.0" control_points="{cp5}"/>
+            <MoveTo control_points="{cp5}"/>
+            <DistanceBelow goal="9.0;27.0" threshold="1.0"/>
+          </Sequence>
+        </Fallback>
+      </ReactiveSequence>
+      <Sequence name="abort_home">
+        <Fallback>
+          <DistanceBelow goal="9.0;27.0" threshold="1.0"/>
+          <Sequence>
+            <PlanWith algorithm="astar" goal="9.0;27.0" control_points="{cp6}"/>
+            <MoveTo control_points="{cp6}"/>
+            <DistanceBelow goal="9.0;27.0" threshold="1.0"/>
+          </Sequence>
+        </Fallback>
+      </Sequence>
+    </Fallback>
+  </BehaviorTree>
+</root>

@@ -3563,25 +3563,36 @@ holds(line_of_sight_clear(ObstacleId,GX,GY), S) :-
     now(T, S), at(X,Y,T,S),
     line_of_sight_clear(X,Y,ObstacleId,GX,GY).
 
-% obstacle_on_path(Threshold): true iff the CURRENT position is within
-% Threshold of an obstacle THIS WALK'S OWN TRAJECTORY actually enters
-% somewhere across its full span -- see trigger_crossing_time/9's own
-% note on how this differs from obstacle_in_bound. Needs the CURRENT
-% walk's own (ControlPoints,Triggers,T0,SPrev) and its resolved Z --
-% current_walk/5 + the z(do(startMoveto(...),SPrev),Z) lookup is the
-% EXACT SAME pattern poss(haltMoveto(...)) already uses (works whether
-% the walk is still in progress or has just ended, per current_walk/5's
-% own doc comment); fails outright if no walk has started yet (nothing
-% to check a trajectory against, at s0).
+% obstacle_on_path(Threshold), as a CONDITION LEAF: true iff the most
+% recent halt (last_halt/1) was caused by an obstacle appearing on the
+% walk's path at this Threshold, i.e. its Reason is either
+%   - guard_break(neg(obstacle_on_path(Threshold)), ActionCode): the
+%     guard derived from an Inverter(ObstacleOnPath) left sibling under
+%     a ReactiveSequence (or a plain ObstacleOnPath under a
+%     ReactiveFallback) broke, so an obstacle came onto the path; or
+%   - obstacle_on_path(Threshold, ObstacleId, ActionCode): the manual
+%     obstacle_on_path(Threshold) trigger of a MoveTo fired.
+% False otherwise: before any walk, and after a halt for any other
+% reason.
+%
+% WHY FROM THE HALT, NOT FROM THE GEOMETRY: the geometric test ("is the
+% current position within Threshold of an obstacle the walk's own
+% trajectory enters") needs the whole last walk (control points, T0,
+% its z/zt draws), which progression (progression.pl's st/3) does not
+% keep once the leaf has ended. Inside a MoveTo the geometric test is
+% still what runs: the guard and the trigger are evaluated by
+% holds_leg(obstacle_on_path(...)) / trigger_crossing_time, while the
+% walk exists. This clause only answers the RE-CHECK after the halt
+% (the reactive composite resumes at this condition's own child, see
+% the CONTROL-FLOW REDESCEND TARGETS note), and any other check outside
+% a walk. Reading last_halt/1 gives the same answer in regression and
+% in progression, since both keep the last halt Reason.
 holds(obstacle_on_path(Threshold), S) :-
-    current_walk(S, CP, Triggers, T0, SPrev),
-    hitch(Tool, SPrev),
-    walk_duration(CP, Tool, SPrev, Duration),
-    z(do(startMoveto(CP,Triggers,_ActionCode,T0),SPrev), Z),
-    zt(do(startMoveto(CP,Triggers,_ActionCode,T0),SPrev), Zt),
-    now(T, S), at(X,Y,T,S),
-    clearance_adjusted_threshold(Threshold, AdjThreshold),
-    obstacle_on_path_within_threshold(CP,T0,Duration,Z,Zt,X,Y,AdjThreshold).
+    holds(last_halt(Reason), S),
+    obstacle_on_path_halt(Reason, Threshold).
+
+obstacle_on_path_halt(guard_break(neg(obstacle_on_path(Threshold)), _ActionCode), Threshold).
+obstacle_on_path_halt(obstacle_on_path(Threshold, _ObstacleId, _ActionCode), Threshold).
 
 % battery_below(Threshold): true iff the CURRENT battery level (at the
 % current time, via now/2) is below Threshold. Same parameter, same

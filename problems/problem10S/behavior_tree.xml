@@ -1,0 +1,84 @@
+<?xml version="1.0"?>
+<!--
+  behavior_tree.xml (problem10S, map orchard_map_c): cart patrol, sample, delivery.
+
+  1. If a free cart exists (ToolsOfKind), install the closest one (subtree).
+  2. ReactiveFallback guarded by BatteryBelow(65): patrol P1 -> P2 twice
+     (Repeat), P1 with astar through waypoints, P2 with voronoi. Low battery
+     ends the patrol early, as a success.
+  3. Sample where the patrol stopped; if the value is over 5, deliver it to the
+     lab (dastar). If the sample fails or its value is not over 5, the mission
+     fails there.
+  4. Return the cart to the depot (subtree).
+  5. Go home under a ReactiveSequence guarded by Inverter(BatteryBelow(42)); the
+     leg halts and re-plans once when the battery reaches exactly 47%
+     (battery_equal trigger, a crossing, so it fires once and cannot loop).
+
+  Needs a cart instance in config.yaml (cart1 at 20.0;15.0).
+  Home 0.0;-13.5, P1 19.1;-14.0, P2 -0.1;14.0, lab 9.5;6.0, depot 20.0;15.0.
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <include path="install_closest_cart.xml"/>
+  <include path="uninstall_cart.xml"/>
+  <BehaviorTree ID="MainTree">
+    <Sequence name="MainTree">
+      <Fallback name="get_cart">
+        <Inverter>
+          <ToolsOfKind kind="cart" tools="{carts}"/>
+        </Inverter>
+        <SubTree ID="install_closest_cart"/>
+      </Fallback>
+      <ReactiveFallback name="patrol_until_low_battery">
+        <BatteryBelow threshold="65"/>
+        <Repeat num_cycles="2">
+          <Sequence name="patrol_cycle">
+            <Fallback>
+              <DistanceBelow goal="19.1;-14.0" threshold="1.0"/>
+              <Sequence>
+                <PlanWithWaypoints algorithm="astar" waypoints="19.1;0.0|19.1;-14.0" control_points="{cp1}"/>
+                <MoveTo control_points="{cp1}"/>
+                <DistanceBelow goal="19.1;-14.0" threshold="1.0"/>
+              </Sequence>
+            </Fallback>
+            <Fallback>
+              <DistanceBelow goal="-0.1;14.0" threshold="1.0"/>
+              <Sequence>
+                <PlanWith algorithm="voronoi" goal="-0.1;14.0" control_points="{cp2}"/>
+                <MoveTo control_points="{cp2}"/>
+                <DistanceBelow goal="-0.1;14.0" threshold="1.0"/>
+              </Sequence>
+            </Fallback>
+          </Sequence>
+        </Repeat>
+      </ReactiveFallback>
+      <Fallback name="sample_and_deliver">
+        <Sequence>
+          <TakeSample id="soil_patrol"/>
+          <SampleValueOver id="soil_patrol" threshold="5.0"/>
+          <Fallback>
+            <DistanceBelow goal="9.5;6.0" threshold="1.0"/>
+            <Sequence>
+              <PlanWith algorithm="dastar" goal="9.5;6.0" step="3.0" control_points="{cp3}"/>
+              <MoveTo control_points="{cp3}"/>
+              <DistanceBelow goal="9.5;6.0" threshold="1.0"/>
+            </Sequence>
+          </Fallback>
+        </Sequence>
+      </Fallback>
+      <SubTree ID="uninstall_cart" p1="20.0;15.0"/>
+      <ReactiveSequence name="go_home">
+        <Inverter>
+          <BatteryBelow threshold="42"/>
+        </Inverter>
+        <Fallback>
+          <DistanceBelow goal="0.0;-13.5" threshold="1.0"/>
+          <Sequence>
+            <PlanWith algorithm="astar" goal="0.0;-13.5" control_points="{cp4}"/>
+            <MoveTo control_points="{cp4}" triggers="battery_equal(47)"/>
+            <DistanceBelow goal="0.0;-13.5" threshold="1.0"/>
+          </Sequence>
+        </Fallback>
+      </ReactiveSequence>
+    </Sequence>
+  </BehaviorTree>
+</root>

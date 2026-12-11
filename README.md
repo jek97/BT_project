@@ -172,9 +172,15 @@ evaluated once per final state, adding that state's reach when it
 holds.
 
 `basic_action_theory.pl` is loaded unchanged. Problems reading the last
-walk after it ended (`obstacle_on_path`, `on_track`, `first_hit`,
-`hit_by`, `verify_safe`, `plan_route_blocked`) are refused, because
-`st(...)` doesn't store it.
+walk after it ended (`on_track`, `first_hit`, `hit_by`, `verify_safe`,
+`plan_route_blocked`) are refused, because `st(...)` doesn't store it.
+
+`ObstacleOnPath` works in both engines. Inside a MoveTo, as a reactive
+guard or as the `obstacle_on_path(Th)` trigger, it is the geometric test
+on the walk. As a condition checked outside a walk (for example the
+re-check where a reactive node resumes after the guard broke), it is
+true iff the last halt was caused by it: `guard_break(neg(obstacle_on_path(Th)),_)`
+or `obstacle_on_path(Th,_,_)`.
 
 **Flags**
 
@@ -194,6 +200,7 @@ walk after it ended (`obstacle_on_path`, `on_track`, `first_hit`,
 | | `--tolerance X` | 1e-9 | Largest accepted difference |
 | | `--baseline-suffix TEXT` | none | With the internal `--baseline-only` stage: suffix for the baseline file name, to compare backends side by side |
 | `verify_worlds.py` | `--problem NAME` | required | Exact reference: enumerates complete worlds through the unmodified theory. Refuses trees with reactive nodes or retries |
+| `summarize_progression.py` | `--merge auto\|none`, `--output-dir DIR` | `auto`, `output_progression/` | Tables over every problem (rows L/M/S, columns problem number) from the `*_summary.json` files: times, graph sizes, P(goal), P(plan success). Writes `progression_{time,graph,probability}_tables.txt` and `progression_summary.csv` |
 | | `--jobs N` | 16 | Parallel workers |
 
 **`--merge`** decides when two configurations reached by different

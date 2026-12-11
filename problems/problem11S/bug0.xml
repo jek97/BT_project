@@ -1,0 +1,89 @@
+<?xml version="1.0"?>
+<!--
+  bug0.xml
+
+  Bug0 towards goal, around obstacle_id when it blocks the way.
+
+    - Already within 1.0 m of goal: success.
+    - direct (ReactiveSequence): while no obstacle is on the path
+      (Inverter(ObstacleOnPath(on_path))) and no obstacle is within in_bound
+      (Inverter(ObstacleInBound(in_bound))), walk straight to goal. Both
+      conditions are reactive guards of the leg:
+        * an obstacle comes onto the path: the ObstacleOnPath guard breaks,
+          the ReactiveSequence resumes at that condition, which is now true
+          (it reads the last halt), so direct fails and around runs;
+        * the robot gets within in_bound of any obstacle: the ObstacleInBound
+          guard breaks, direct fails, around does not apply (ObstacleOnPath
+          is false, the last halt was the in_bound one) and bug0 fails: a
+          safety stop.
+    - around: only right after the ObstacleOnPath guard broke, and only while
+      goal is hidden by obstacle_id: follow obstacle_id's border at offset
+      (follow_boarder), halting on leave_trigger. leave_trigger is a
+      reactive trigger, so the outer ReactiveSequence restarts from its first
+      child: the goal check, then direct again, with ObstacleOnPath now false
+      (the last halt was the leave trigger).
+
+  The goal is checked with a plain DistanceBelow, not as a reactive guard, so
+  the last straight leg runs to completion and counts for visited(goal).
+
+  Distances (on_path, in_bound, offset) are measured from the real obstacle
+  surface: the theory and the planner subtract the safety margin
+  (robot_radius + safety_buffer) themselves, so each must be larger than it,
+  and offset must be larger than in_bound (direct runs again from the
+  border).
+
+  Ports (remap them at the SubTree(ID=bug0, ...) call site):
+    goal          (input, Point): where to go.
+    obstacle_id   (input, string): the obstacle to go around, e.g. obs1.
+    offset        (input, double): border-following distance, metres.
+    on_path       (input, double): ObstacleOnPath threshold, metres.
+    in_bound      (input, double): ObstacleInBound threshold, metres.
+    leave_trigger (input, string): the whole leave-the-border trigger, e.g.
+                  "line_of_sight_clear(obs1,9.5,-6.0)"; SubTree ports
+                  replace only whole attribute values, so the goal's
+                  coordinates are repeated here.
+-->
+<root BTCPP_format="4">
+  <BehaviorTree ID="bug0">
+    <ReactiveSequence name="bug0">
+      <Fallback>
+        <DistanceBelow goal="{goal}" threshold="1.0"/>
+        <ReactiveSequence name="direct">
+          <Inverter>
+            <ObstacleOnPath threshold="{on_path}"/>
+          </Inverter>
+          <Inverter>
+            <ObstacleInBound threshold="{in_bound}"/>
+          </Inverter>
+          <Fallback>
+            <DistanceBelow goal="{goal}" threshold="1.0"/>
+            <Sequence>
+              <PlanWith algorithm="straight" goal="{goal}" control_points="{cp_direct}"/>
+              <MoveTo control_points="{cp_direct}"/>
+              <DistanceBelow goal="{goal}" threshold="1.0"/>
+            </Sequence>
+          </Fallback>
+        </ReactiveSequence>
+        <Sequence name="around">
+          <ObstacleOnPath threshold="{on_path}"/>
+          <Inverter>
+            <LineOfSightClear obstacle_id="{obstacle_id}" goal="{goal}"/>
+          </Inverter>
+          <PlanWith algorithm="follow_boarder" obstacle_id="{obstacle_id}" offset="{offset}" control_points="{cp_around}"/>
+          <MoveTo control_points="{cp_around}" triggers="{leave_trigger}"/>
+        </Sequence>
+      </Fallback>
+    </ReactiveSequence>
+  </BehaviorTree>
+
+  <TreeNodesModel>
+    <SubTree ID="bug0">
+      <input_port name="goal" type="Point">Where to go.</input_port>
+      <input_port name="obstacle_id" type="std::string">The obstacle to go around.</input_port>
+      <input_port name="offset" type="double">Border-following distance from the real obstacle surface, metres.</input_port>
+      <input_port name="on_path" type="double">ObstacleOnPath threshold, metres.</input_port>
+      <input_port name="in_bound" type="double">ObstacleInBound threshold, metres.</input_port>
+      <input_port name="leave_trigger" type="std::vector&lt;std::string&gt;">The whole leave-the-border trigger, e.g. line_of_sight_clear(obs1,9.5,-6.0).</input_port>
+    </SubTree>
+  </TreeNodesModel>
+</root>
